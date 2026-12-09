@@ -1,0 +1,294 @@
+---
+title: "Reproducible_research_assignment_1"
+author: "ML"
+date: "2026-11-28"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+
+knitr::opts_chunk$set(echo = TRUE)
+library(dplyr)
+
+```
+
+## Reproducible research - Assignment 1 : Activity monitoring data
+
+This is the complete R markdown file for assignment 1 of the reproducible research 
+class.
+
+First, let's load the data from our working directory :
+
+```{r}
+
+activity <- read.csv("activity.csv")
+
+```
+
+# Preliminary steps
+
+The 'steps' and 'interval' variables are already in numeric format, however the 
+dates are in characters, let's change them to a more suitable format :
+
+```{r}
+
+activity$date <- as.Date(activity$date)
+
+```
+
+We don't need to worry about the missing values right away, however let us do a 
+quick check of where we stand so we can better interpret the data :
+
+```{r}
+
+sum(is.na(activity$steps))
+sum(is.na(activity$date))
+sum(is.na(activity$interval))
+
+summary(activity$steps)
+
+```
+
+So, for the second part of the assignment, we will only need to mind the missing 
+values for the 'steps' variable. What is more, from the results of the summary(), 
+we know that there also are values of 0 steps for some observations, which 
+confirms that the NAs are indeed missing values and not ill-processed 0s (which 
+sometimes can happen in insufficiently clean data).
+
+Then, we check that there is only one interval for each date, in order to ensure 
+that all the observations come from a single individual and that there are no 
+duplicates (else our total number of steps, means, etc... will be biased).
+
+```{r}
+
+# First I create a subset of the 'activity' database with only the time variables.
+
+intervals <- subset(activity, select = c(date, interval))
+
+# Then, I will create a second intervals database where each observation is unique.
+
+intervals_unique <- unique(intervals)
+
+# Let's check that we have the same number of observations in both databases :
+
+nrow(intervals)
+nrow(intervals_unique)
+
+```
+
+We seem to be in the clear, there are no duplicates.
+
+# Number of steps per day :
+
+```{r}
+
+# Database with the total number of steps per day
+
+steps_per_day <- activity %>%
+  group_by(date) %>%
+  summarise(total_steps = sum(steps), na.rm = TRUE)
+
+steps_per_day <- subset(steps_per_day, select=-c(na.rm))
+
+# Histogram
+
+hist(steps_per_day$total_steps, main = "Total number of steps per day",xlab="Number of steps", ylab="Frequency", xlim = c(0,22000), xaxt = "n", ylim=c(0,20), breaks = c(0,2000,4000,6000,8000,10000, 12000,14000,16000,18000,20000,22000), col = "purple")
+axis(1, at = seq(0, 24000, by = 4000))
+dev.copy(png, file = "nb_steps_per_day.png")
+dev.off()
+  
+# Mean and median
+
+mean_steps_per_day <- mean(steps_per_day$total_steps, na.rm = TRUE)
+median_steps_per_day <- median(steps_per_day$total_steps, na.rm = TRUE)
+print(mean_steps_per_day)
+print(median_steps_per_day)
+
+```
+
+# Average steps by 5mn intervals, across all days
+
+We use the same method, only grouping by intervals instead of days
+
+```{r}
+# Database with the total number of steps per interval
+
+steps_per_interval <- activity %>%
+  group_by(interval) %>%
+  summarise(total_stepsint = sum(steps, na.rm = TRUE))
+
+# Histogram
+
+hist(steps_per_interval$total_stepsint, main = "Total number of steps per interval",xlab="Number of steps", col = "purple", xlim = c(0,12000), xaxt = "n", ylim=c(0,100), breaks = c(0,500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000, 5500, 6000, 6500, 7000, 7500, 8000,8500, 9000, 9500, 10000, 10500, 11000, 11500))
+axis(1, at = seq(0, 12000, by = 2000))
+dev.copy(png, file = "nb_steps_per_interval.png")
+dev.off()
+
+# Interval with the maximum number of steps
+
+int_max_steps <- steps_per_interval %>%
+  slice_max(order_by = total_stepsint, n = 1)
+
+interval_max_steps <- as.vector(int_max_steps$interval)
+
+```
+
+We find that interval 835 is on average the interval during which the maximum of steps 
+are taken.
+
+Given that 835 = 13 x 60 + 55, this interval corresponds to 1.55PM to 2PM.
+
+# Processing the missing values
+
+As seen in our preliminary steps, there are 2304 missing values of the number of 
+steps, i.e. approximately 13%. Since there are no missing values for the other 
+variables, the total number of incomplete observations is also 2304.
+
+```{r}
+
+sum(is.na(activity$steps))
+sum(is.na(activity$date))
+sum(is.na(activity$interval))
+
+```
+
+Alternatively, if several variables had missing values, we could also have tried :
+
+```{r}
+
+sum(!complete.cases(activity))
+
+```
+# Devising an imputation strategy for the missing values
+
+For starters, since activity is highly dependent on the time of day, it seems 
+logical to base the imputed values on the average of the known values for the 
+same time interval for all other days.
+However, since activity patterns can also vary according to the day of the week, 
+we should rather impute the missing values according to the mean of the time 
+interval for the same weekday.
+
+First, we need to create the variable that will tell us which day of the week 
+corresponds to each date :
+
+```{r}
+
+library(lubridate)
+activity$wday <- wday(activity$date, label = TRUE, abbr = TRUE, week_start = 1) 
+
+```
+
+Then we calculate a mean for each interval for each weekday :
+
+```{r}
+
+mean_steps_int_wday <- activity %>%
+  group_by(interval,wday) %>%
+  summarise(mean_steps = mean(steps, na.rm = TRUE))
+
+```
+
+And we impute them to our activity database :
+
+```{r}
+
+activity_red <- left_join(activity, mean_steps_int_wday, by=c("interval", "wday"))
+
+# Let us check that there are no missing values of mean_steps in activity_red
+
+sum(is.na(activity_red$mean_steps))
+
+# All clear.
+
+# Then we create a steps_red variable, with actual values where they exist in the 
+# activity table, and mean values if they are NA in the original dataset.
+
+activity_red$steps_red <- ifelse(is.na(activity_red$steps), activity_red$mean_steps, 
+                                       activity_red$steps)
+
+```
+
+
+# Steps per day : histogram, mean and median with the imputed values
+
+```{r}
+
+# Database with the total number of steps per day, including imputed values
+
+steps_per_day_red <- activity_red %>%
+  group_by(date) %>%
+  summarise(total_steps_red = sum(steps_red))
+
+# Histogram
+
+hist(steps_per_day_red$total_steps_red, main = "Total number of steps per day 
+     (with imputed values)",xlab="Number of steps", ylab="Frequency", 
+     xlim = c(0,22000), xaxt = "n", ylim=c(0,20), 
+     breaks = c(0,2000,4000,6000,8000,10000, 12000,14000,16000,18000,20000,22000), 
+     col = "purple")
+axis(1, at = seq(0, 24000, by = 4000))
+dev.copy(png, file = "nb_steps_per_day_red.png")
+dev.off()
+  
+# Mean and median
+
+mean_steps_per_day_red <- mean(steps_per_day_red$total_steps_red, na.rm = TRUE)
+median_steps_per_day_red <- median(steps_per_day_red$total_steps_red, na.rm = TRUE)
+print(mean_steps_per_day_red)
+print(median_steps_per_day_red)
+
+```
+
+Since we have now imputed more values, quite predictably, the mean and median 
+are higher, and the distribution shown in the histogram is more right-skewed.
+
+# Differences in activity patterns between weekdays and weekends
+
+Based on the wday variable, we are going to create a variable that differentiates 
+between weekdays and weekends.
+
+```{r}
+
+weekdays=c("lun\\.","mar\\.", "mer\\.", "jeu\\.", "ven\\.") 
+# (i.e. abbrevations for monday to friday in my mother tongue)
+
+activity_red$weekday <- ifelse(activity$wday %in% weekdays, "Weekday", "Weekend")
+
+```
+
+Then, we average the number of steps for each interval across all weekdays on 
+the one hand and all weekends on the other hand.
+
+```{r}
+
+mean_steps_int_weekday <- activity_red %>%
+  group_by(interval,weekday) %>%
+  summarise(mean_steps_red = mean(steps_red, na.rm = TRUE))
+
+```
+
+And finally, we produce the panel plot :
+
+```{r}
+
+library(ggplot2)
+
+ggplot(mean_steps_int_weekday, aes(x = interval, y = mean_steps_red, color = weekday)) +
+  geom_line() +
+  facet_wrap(~ weekday, ncol=1) +
+  labs(
+    x = "Interval",
+    y = "Mean number of steps",
+    title = "Mean number of steps per interval for weekdays and weekends
+    (with imputed values)"
+  ) +
+  theme_minimal()
+dev.copy(png, file = "nb_steps_on_weekdays_and_weekends_red.png")
+dev.off()
+
+```
+
+On weekdays, the average number of steps taken peaks at the beginning and at 
+the end of the workday, whereas on the weekends activity is more evenly 
+distributed across the day. The much flatter line in the early morning also 
+suggests that our subject tends to wake up later.
